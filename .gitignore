@@ -1,0 +1,45 @@
+# Dependencies
+node_modules/
+
+# Next.js & build outputs
+.next/
+out/
+build/
+coverage/
+.turbo/
+next-env.d.ts
+*.tsbuildinfo
+
+# Local SQLite database & artifacts
+data/
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+*.sqlite-wal
+*.sqlite-shm
+
+# Environment variables (keep .env.example in repo)
+.env*
+!.env.example
+
+# Keys, certificates & platform configs
+*.pem
+*.key
+*.cert
+.vercel
+
+# Logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+.pnpm-debug.log*
+
+# OS & IDE files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
