@@ -56,6 +56,8 @@ export async function ensureDbInitialized(): Promise<void> {
         enable_chat INTEGER NOT NULL DEFAULT 1,
         status TEXT NOT NULL DEFAULT 'OPEN',
         admin_token_hash TEXT NOT NULL,
+        admin_token_enc TEXT,
+        creator_telegram_user_id TEXT,
         created_at INTEGER NOT NULL
       );
 
@@ -112,6 +114,16 @@ export async function ensureDbInitialized(): Promise<void> {
     if (!colNames.has("enable_chat")) {
       await client.execute(
         `ALTER TABLE events ADD COLUMN enable_chat INTEGER NOT NULL DEFAULT 1;`
+      );
+    }
+    if (!colNames.has("admin_token_enc")) {
+      await client.execute(
+        `ALTER TABLE events ADD COLUMN admin_token_enc TEXT;`
+      );
+    }
+    if (!colNames.has("creator_telegram_user_id")) {
+      await client.execute(
+        `ALTER TABLE events ADD COLUMN creator_telegram_user_id TEXT;`
       );
     }
 

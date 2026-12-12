@@ -52,6 +52,7 @@ export default function AdminPage() {
   const searchParams = useSearchParams();
   const slug = params.slug;
   const token = searchParams.get("token") || "";
+  const tgNotified = searchParams.get("tgNotified") === "1";
   const t = getDictionary("uk");
 
   const [event, setEvent] = useState<AdminEvent | null>(null);
@@ -307,6 +308,12 @@ export default function AdminPage() {
       </div>
 
       {/* Links */}
+      {tgNotified && (
+        <div className="rounded-2xl border border-sky-200 bg-sky-50 px-4 py-3 text-xs font-medium text-sky-900">
+          Посилання на подію та кнопку входу в панель організатора надіслано вам у чат бота в Telegram!
+        </div>
+      )}
+
       <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs space-y-4">
         <div className="flex items-center gap-2">
           <Link2 className="h-5 w-5 text-rose-600" />

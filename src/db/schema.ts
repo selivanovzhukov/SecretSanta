@@ -21,6 +21,8 @@ export const events = sqliteTable("events", {
     .notNull()
     .default("OPEN"),
   adminTokenHash: text("admin_token_hash").notNull(),
+  adminTokenEnc: text("admin_token_enc"),
+  creatorTelegramUserId: text("creator_telegram_user_id"),
   createdAt: integer("created_at").notNull(),
 });
 

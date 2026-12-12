@@ -35,8 +35,23 @@
 
 ---
 
-## 4. Як працюватиме застосунок після деплою
-- **У звичайному браузері:** усе працює по HTTPS (включно з кнопками «Копіювати») через вхід за PIN-кодом.
+## 4. Налаштування Telegram Bot Webhook (для `/start`, `/events` і списку подій у чаті)
+1. Додайте у Vercel Environment Variables змінну **`TELEGRAM_WEBHOOK_SECRET`** (випадковий рядок із літер/цифр, тип `Secret`).
+2. Зареєструйте webhook у Telegram Bot API (один раз після деплою):
+   ```powershell
+   Invoke-RestMethod -Method Post -Uri "https://api.telegram.org/bot<TELEGRAM_BOT_TOKEN>/setWebhook" -ContentType "application/json" -Body '{"url":"https://<your-vercel-domain>/api/telegram/webhook","secret_token":"<TELEGRAM_WEBHOOK_SECRET>"}'
+   ```
+3. За бажанням додайте команди бота в `@BotFather` (`/setcommands`):
+   ```text
+   start - Відкрити Таємного Санту
+   events - Список моїх подій
+   ```
+
+---
+
+## 5. Як працюватиме застосунок після деплою
+- **У звичайному браузері:** усе працює по HTTPS (включно з кнопками «Копіювати») через вхід за PIN-кодом; створені події також зберігаються в «Мої події» (`localStorage`).
 - **У Telegram Mini App:**
   - Посилання виду `https://t.me/<your_bot>/<app>?startapp=<slug>` відкриває подію одразу всередині Telegram.
   - Застосунок перевіряє криптографічний підпис `initData` через `TELEGRAM_BOT_TOKEN` і прив'язує `telegramUserId` до учасника — при повторних відкриттях вхід відбувається автоматично без PIN-коду.
+  - Після створення події бот автоматично надсилає посилання на подію та кнопку «Панель організатора» у чат, а команда `/events` виводить список усіх створених подій.
