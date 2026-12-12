@@ -67,7 +67,11 @@ export function verifyTelegramInitData(
 
   try {
     const user = JSON.parse(userRaw) as TelegramWebAppUser;
-    if (!user || typeof user.id !== "number" || typeof user.first_name !== "string") {
+    if (
+      !user ||
+      typeof user.id !== "number" ||
+      typeof user.first_name !== "string"
+    ) {
       return null;
     }
     return {
@@ -81,6 +85,169 @@ export function verifyTelegramInitData(
 }
 
 export function formatTelegramDisplayName(user: TelegramWebAppUser): string {
-  const full = [user.first_name, user.last_name].filter(Boolean).join(" ").trim();
+  const full = [user.first_name, user.last_name]
+    .filter(Boolean)
+    .join(" ")
+    .trim();
   return full.slice(0, 60) || user.username || `User ${user.id}`;
+}
+
+export function escapeTelegramHtml(text: string): string {
+  return text
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+}
+
+export function getPublicAppBaseUrl(fallbackOrigin?: string): string {
+  const explicit = process.env.NEXT_PUBLIC_APP_URL?.trim();
+  if (explicit) return explicit.replace(/\/+$/, "");
+
+  const vercelProd = process.env.VERCEL_PROJECT_PRODUCTION_URL?.trim();
+  if (vercelProd) return `https://${vercelProd.replace(/^https?:\/\//, "").replace(/\/+$/, "")}`;
+
+  if (fallbackOrigin && fallbackOrigin.startsWith("https://")) {
+    return fallbackOrigin.replace(/\/+$/, "");
+  }
+
+  return (fallbackOrigin || "http://localhost:3000").replace(/\/+$/, "");
+}
+
+export function getTelegramMiniAppLink(slug?: string): string | null {
+  const base = process.env.NEXT_PUBLIC_TELEGRAM_APP_URL?.trim();
+  if (!base) return null;
+  const cleanBase = base.replace(/\/+$/, "");
+  return slug ? `${cleanBase}?startapp=${encodeURIComponent(slug)}` : cleanBase;
+}
+
+export interface InlineKeyboardButton {
+  text: string;
+  url?: string;
+  callback_data?: string;
+  web_app?: { url: string };
+}
+
+export async function sendTelegramMessage(options: {
+  chatId: string | number;
+  text: string;
+  inlineKeyboard?: InlineKeyboardButton[][];
+}): Promise<{ ok: boolean; error?: string }> {
+  const botToken = process.env.TELEGRAM_BOT_TOKEN?.trim();
+  if (!botToken) {
+    return { ok: false, error: "TELEGRAM_BOT_TOKEN is not configured" };
+  }
+
+  try {
+    const res = await fetch(
+      `https://api.telegram.org/bot${botToken}/sendMessage`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          chat_id: options.chatId,
+          text: options.text,
+          parse_mode: "HTML",
+          link_preview_options: { is_disabled: true },
+          ...(options.inlineKeyboard
+            ? { reply_markup: { inline_keyboard: options.inlineKeyboard } }
+            : {}),
+        }),
+      }
+    );
+
+    const data = (await res.json()) as { ok?: boolean; description?: string };
+    if (!res.ok || !data.ok) {
+      return { ok: false, error: data.description || `HTTP ${res.status}` };
+    }
+    return { ok: true };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : "Network error",
+    };
+  }
+}
+
+export async function answerTelegramCallbackQuery(
+  callbackQueryId: string
+): Promise<void> {
+  const botToken = process.env.TELEGRAM_BOT_TOKEN?.trim();
+  if (!botToken) return;
+  try {
+    await fetch(
+      `https://api.telegram.org/bot${botToken}/answerCallbackQuery`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ callback_query_id: callbackQueryId }),
+      }
+    );
+  } catch {
+    // Ignore non-critical callback ack errors
+  }
+}
+
+export function buildEventCreatedTelegramPayload(params: {
+  title: string;
+  slug: string;
+  budget?: string;
+  eventDate?: string;
+  adminToken?: string | null;
+  baseUrl: string;
+}): { text: string; inlineKeyboard: InlineKeyboardButton[][] } {
+  const tgShareLink = getTelegramMiniAppLink(params.slug);
+  const webEventUrl = `${params.baseUrl}/event/${params.slug}`;
+  const shareTarget = tgShareLink || webEventUrl;
+
+  const lines = [
+    `🎅 <b>Подію створено: ${escapeTelegramHtml(params.title)}</b>`,
+  ];
+  if (params.budget) {
+    lines.push(`💰 Бюджет: ${escapeTelegramHtml(params.budget)}`);
+  }
+  if (params.eventDate) {
+    lines.push(`📅 Дата: ${escapeTelegramHtml(params.eventDate)}`);
+  }
+  lines.push("");
+  lines.push(`🔗 <b>Посилання для учасників:</b>`);
+  lines.push(shareTarget);
+  lines.push("");
+  lines.push(
+    `<i>Використовуйте кнопку «Панель організатора» нижче, щоб керувати списком і запустити жеребкування.</i>`
+  );
+
+  const inlineKeyboard: InlineKeyboardButton[][] = [];
+  const isHttps = params.baseUrl.startsWith("https://");
+
+  if (params.adminToken && isHttps) {
+    inlineKeyboard.push([
+      {
+        text: "⚙️ Панель організатора",
+        web_app: {
+          url: `${params.baseUrl}/event/${params.slug}/admin?token=${encodeURIComponent(
+            params.adminToken
+          )}`,
+        },
+      },
+    ]);
+  }
+
+  const secondRow: InlineKeyboardButton[] = [];
+  if (isHttps) {
+    secondRow.push({
+      text: "🎁 Відкрити подію",
+      web_app: { url: webEventUrl },
+    });
+  }
+  secondRow.push({
+    text: "📨 Поділитися з друзями",
+    url: `https://t.me/share/url?url=${encodeURIComponent(
+      shareTarget
+    )}&text=${encodeURIComponent(
+      `Приєднуйся до Таємного Санти: ${params.title}`
+    )}`,
+  });
+  inlineKeyboard.push(secondRow);
+
+  return { text: lines.join("\n"), inlineKeyboard };
 }

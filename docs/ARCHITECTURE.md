@@ -55,6 +55,8 @@ d:\Projects\SecretSanta\
 | `enableChat` | `INTEGER` | `1` — анонімний чат увімкнений, `0` — вимкнений |
 | `status` | `TEXT` | `'OPEN'` \| `'DRAWN'` |
 | `adminTokenHash` | `TEXT` | Хеш секретного токена організатора |
+| `adminTokenEnc` | `TEXT NULL` | Зашифрований (AES-256-GCM) адмін-токен для повернення організатору в Telegram |
+| `creatorTelegramUserId` | `TEXT NULL` | Telegram ID організатора, який створив подію |
 | `createdAt` | `INTEGER` | Timestamp створення |
 
 ### `participants`
@@ -99,7 +101,9 @@ d:\Projects\SecretSanta\
 ## 4. API-ендпоінти
 
 ### Події та організатор
-- `POST /api/events` — створення події, повертає `slug` та `adminToken`.
+- `POST /api/events` — створення події, повертає `slug` та `adminToken` (і при наявності `initData` надсилає посилання організатору в Telegram-чат).
+- `POST /api/events/mine` — за валідним `initData` повертає список подій, створених користувачем, і подій, де він бере участь.
+- `POST /api/telegram/webhook` — Telegram Bot webhook (`/start`, `/events`, кнопка «Мої події»), захищений `X-Telegram-Bot-Api-Secret-Token`.
 - `GET /api/events/[slug]` — публічні дані події + список учасників (лише `id`, `name`, `hasPin`, `hasWishlist` — без секретів).
 - `PATCH /api/events/[slug]/admin` — оновлення деталей події (потрібен `adminToken`).
 - `POST /api/events/[slug]/participants` — додавання учасника (організатором або самореєстрація, якщо `allowSelfRegister=1` і `status='OPEN'`).
