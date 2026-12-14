@@ -17,7 +17,12 @@ export const events = sqliteTable("events", {
   enableChat: integer("enable_chat", { mode: "boolean" })
     .notNull()
     .default(true),
-  status: text("status", { enum: ["OPEN", "DRAWN"] })
+  showReportToParticipants: integer("show_report_to_participants", {
+    mode: "boolean",
+  })
+    .notNull()
+    .default(false),
+  status: text("status", { enum: ["OPEN", "DRAWN", "COMPLETED"] })
     .notNull()
     .default("OPEN"),
   adminTokenHash: text("admin_token_hash").notNull(),

@@ -54,6 +54,7 @@ export async function ensureDbInitialized(): Promise<void> {
         allow_self_register INTEGER NOT NULL DEFAULT 1,
         enable_wishlist INTEGER NOT NULL DEFAULT 1,
         enable_chat INTEGER NOT NULL DEFAULT 1,
+        show_report_to_participants INTEGER NOT NULL DEFAULT 0,
         status TEXT NOT NULL DEFAULT 'OPEN',
         admin_token_hash TEXT NOT NULL,
         admin_token_enc TEXT,
@@ -124,6 +125,11 @@ export async function ensureDbInitialized(): Promise<void> {
     if (!colNames.has("creator_telegram_user_id")) {
       await client.execute(
         `ALTER TABLE events ADD COLUMN creator_telegram_user_id TEXT;`
+      );
+    }
+    if (!colNames.has("show_report_to_participants")) {
+      await client.execute(
+        `ALTER TABLE events ADD COLUMN show_report_to_participants INTEGER NOT NULL DEFAULT 0;`
       );
     }
 

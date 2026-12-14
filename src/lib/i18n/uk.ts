@@ -3,6 +3,18 @@ export const uk = {
     name: "Таємний Санта",
     tagline: "Чесне жеребкування, вішлісти та анонімний чат без зайвих реєстрацій",
   },
+  nav: {
+    myEvents: "Мої події",
+    newEvent: "Нова подія",
+    newEventShort: "Нова",
+    home: "На головну",
+    adminPanel: "Адмінка",
+    eventPage: "Подія",
+    createdSection: "Створені мною",
+    participatingSection: "Беру участь",
+    noEventsYet: "У вас ще немає збережених подій",
+    createFirstEvent: "Створити нову подію",
+  },
   home: {
     createTitle: "Створити нову подію",
     createSubtitle: "Налаштуйте обмін подарунками для друзів, команди чи родини за 1 хвилину",
@@ -27,6 +39,9 @@ export const uk = {
   event: {
     statusOpen: "Збір учасників",
     statusDrawn: "Жеребкування проведено",
+    statusCompleted: "Подію завершено",
+    reportTitle: "Підсумки події: хто кому дарував",
+    completedNotice: "Подію завершено! Дякуємо всім за участь у Таємному Санті.",
     budget: "Бюджет",
     date: "Дата",
     location: "Місце",
@@ -94,6 +109,24 @@ export const uk = {
     minParticipantsHint: "Для жеребкування потрібно щонайменше 3 учасники.",
     eventSettingsTitle: "Налаштування події",
     saveSettings: "Зберегти зміни",
+    completeButton: "Завершити подію",
+    completeConfirmTitle: "Завершити подію?",
+    completeConfirmMessage:
+      "Після завершення ви зможете переглянути звіт, хто кому дарував подарунки. Скинути або перепровести жеребкування вже буде неможливо.",
+    completeConfirmButton: "Завершити",
+    reportTitle: "Звіт по події: хто кому дарував",
+    showReportToParticipantsLabel:
+      "Показувати звіт учасникам на сторінці події",
+    reportHiddenHint: "Зараз звіт бачите лише ви в панелі організатора.",
+    reportVisibleHint: "Звіт відкритий для всіх на сторінці події.",
+    dangerZoneTitle: "Небезпечна зона",
+    deleteEventButton: "Видалити подію",
+    deleteEventHint:
+      "Подія, список учасників, результати жеребкування та історія чатів будуть видалені назавжди.",
+    deleteConfirmTitle: "Видалити подію?",
+    deleteConfirmMessage:
+      "Цю дію неможливо скасувати. Усі дані події, учасники, пари та повідомлення в чатах будуть видалені назавжди.",
+    deleteConfirmButton: "Видалити назавжди",
   },
 } as const;
 

@@ -86,13 +86,13 @@ export async function POST(
       { status: 201 }
     );
 
-    // If self-registering with a PIN, log the participant in immediately
+    // If self-registering with a PIN, log the participant in immediately (session-only cookie)
     if (!isAdmin && pinHash) {
-      const token = signSessionToken(slug, id);
+      const token = signSessionToken(slug, id, "pin");
       response.cookies.set(
         getSessionCookieName(slug),
         token,
-        getSessionCookieOptions()
+        getSessionCookieOptions({ persistent: false })
       );
     }
 

@@ -12,18 +12,21 @@ function getSessionSecret(): string {
   return DEV_FALLBACK_SECRET;
 }
 
+export type SessionAuthMethod = "pin" | "telegram";
+
 export function getSessionCookieName(slug: string): string {
   return `ss_session_${slug}`;
 }
 
-export function getSessionCookieOptions() {
+export function getSessionCookieOptions(options?: { persistent?: boolean }) {
   const isProd = process.env.NODE_ENV === "production";
+  const persistent = options?.persistent ?? true;
   return {
     httpOnly: true,
     sameSite: (isProd ? "none" : "lax") as "none" | "lax",
     secure: isProd,
     path: "/",
-    maxAge: 60 * 60 * 24 * 60,
+    ...(persistent ? { maxAge: 60 * 60 * 24 * 60 } : {}),
   };
 }
 
@@ -105,13 +108,19 @@ export function verifyPin(pin: string, storedHash: string): boolean {
 interface SessionPayload {
   slug: string;
   participantId: string;
+  authMethod?: SessionAuthMethod;
   exp: number;
 }
 
-export function signSessionToken(slug: string, participantId: string): string {
+export function signSessionToken(
+  slug: string,
+  participantId: string,
+  authMethod: SessionAuthMethod = "pin"
+): string {
   const payload: SessionPayload = {
     slug,
     participantId,
+    authMethod,
     exp: Date.now() + 1000 * 60 * 60 * 24 * 60, // 60 days
   };
   const encoded = Buffer.from(JSON.stringify(payload)).toString("base64url");
@@ -155,12 +164,23 @@ export function verifySessionToken(
   }
 }
 
-export async function getAuthenticatedParticipantId(
+export async function getAuthenticatedSession(
   slug: string
-): Promise<string | null> {
+): Promise<{ participantId: string; authMethod: SessionAuthMethod } | null> {
   const cookieStore = await cookies();
   const token = cookieStore.get(getSessionCookieName(slug))?.value;
   if (!token) return null;
   const payload = verifySessionToken(token, slug);
-  return payload?.participantId ?? null;
+  if (!payload) return null;
+  return {
+    participantId: payload.participantId,
+    authMethod: payload.authMethod ?? "pin",
+  };
+}
+
+export async function getAuthenticatedParticipantId(
+  slug: string
+): Promise<string | null> {
+  const session = await getAuthenticatedSession(slug);
+  return session?.participantId ?? null;
 }

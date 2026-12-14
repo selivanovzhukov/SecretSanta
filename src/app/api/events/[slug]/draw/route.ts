@@ -14,6 +14,9 @@ export async function POST(
   const auth = await requireAdmin(request, slug);
   if ("error" in auth) return auth.error;
 
+  if (auth.event.status === "COMPLETED") {
+    return jsonError("Подію вже завершено, провести жеребкування неможливо.", 400);
+  }
   if (auth.event.status === "DRAWN") {
     return jsonError("Жеребкування вже проведено. Спочатку скиньте поточні результати.", 400);
   }
@@ -66,6 +69,10 @@ export async function DELETE(
   const { slug } = await context.params;
   const auth = await requireAdmin(request, slug);
   if ("error" in auth) return auth.error;
+
+  if (auth.event.status === "COMPLETED") {
+    return jsonError("Не можна скинути результати завершеної події.", 400);
+  }
 
   await db.transaction(async (tx) => {
     await tx.delete(messages).where(eq(messages.eventId, auth.event.id));

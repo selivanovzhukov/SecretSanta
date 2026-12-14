@@ -14,7 +14,13 @@ interface ChatMessage {
   isMine: boolean;
 }
 
-export function AnonymousChat({ slug }: { slug: string }) {
+export function AnonymousChat({
+  slug,
+  readOnly = false,
+}: {
+  slug: string;
+  readOnly?: boolean;
+}) {
   const t = getDictionary("uk");
   const [thread, setThread] = useState<ChatThread>("as_santa");
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -151,24 +157,30 @@ export function AnonymousChat({ slug }: { slug: string }) {
 
       {error && <p className="mt-2 text-xs text-rose-600">{error}</p>}
 
-      <form onSubmit={handleSend} className="mt-3 flex gap-2">
-        <input
-          type="text"
-          value={content}
-          onChange={(e) => setContent(e.target.value)}
-          placeholder={t.chat.placeholder}
-          maxLength={1000}
-          className="flex-1 rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm focus:border-rose-500 focus:outline-none"
-        />
-        <button
-          type="submit"
-          disabled={sending || !content.trim()}
-          className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-rose-700 disabled:opacity-50 cursor-pointer"
-        >
-          <Send className="h-4 w-4" />
-          <span className="hidden sm:inline">{t.chat.send}</span>
-        </button>
-      </form>
+      {readOnly ? (
+        <p className="mt-3 text-xs text-slate-500">
+          Подію завершено — чат доступний лише для перегляду.
+        </p>
+      ) : (
+        <form onSubmit={handleSend} className="mt-3 flex gap-2">
+          <input
+            type="text"
+            value={content}
+            onChange={(e) => setContent(e.target.value)}
+            placeholder={t.chat.placeholder}
+            maxLength={1000}
+            className="flex-1 rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm focus:border-rose-500 focus:outline-none"
+          />
+          <button
+            type="submit"
+            disabled={sending || !content.trim()}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-rose-700 disabled:opacity-50 cursor-pointer"
+          >
+            <Send className="h-4 w-4" />
+            <span className="hidden sm:inline">{t.chat.send}</span>
+          </button>
+        </form>
+      )}
     </section>
   );
 }

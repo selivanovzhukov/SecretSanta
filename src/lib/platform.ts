@@ -6,7 +6,14 @@ export interface PlatformContext {
   startParam?: string;
 }
 
-interface TelegramWebAppLike {
+export interface TelegramBackButtonLike {
+  show?: () => void;
+  hide?: () => void;
+  onClick?: (cb: () => void) => void;
+  offClick?: (cb: () => void) => void;
+}
+
+export interface TelegramWebAppLike {
   initData?: string;
   initDataUnsafe?: {
     start_param?: string;
@@ -16,8 +23,22 @@ interface TelegramWebAppLike {
       last_name?: string;
     };
   };
+  BackButton?: TelegramBackButtonLike;
   ready?: () => void;
   expand?: () => void;
+}
+
+export function getTelegramWebApp(): TelegramWebAppLike | undefined {
+  if (typeof window === "undefined") {
+    return undefined;
+  }
+  return (
+    window as unknown as {
+      Telegram?: {
+        WebApp?: TelegramWebAppLike;
+      };
+    }
+  ).Telegram?.WebApp;
 }
 
 /**
@@ -29,13 +50,7 @@ export function detectPlatform(): PlatformContext {
     return { kind: "web" };
   }
 
-  const tg = (
-    window as unknown as {
-      Telegram?: {
-        WebApp?: TelegramWebAppLike;
-      };
-    }
-  ).Telegram?.WebApp;
+  const tg = getTelegramWebApp();
 
   const urlParams = new URLSearchParams(window.location.search);
   const queryStartParam = urlParams.get("tgWebAppStartParam") || undefined;

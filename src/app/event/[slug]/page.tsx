@@ -1,8 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
 import { useParams } from "next/navigation";
 import {
+  ArrowRight,
   Calendar,
   Eye,
   EyeOff,
@@ -11,13 +13,16 @@ import {
   KeyRound,
   LogOut,
   MapPin,
+  Settings,
   Sparkles,
+  Trophy,
   UserPlus,
   Users,
   Wallet,
 } from "lucide-react";
 import { AnonymousChat } from "@/components/AnonymousChat";
 import { getDictionary } from "@/lib/i18n";
+import { getLocalCreatedEvent, loadMyEvents } from "@/lib/my-events";
 import { detectPlatform } from "@/lib/platform";
 
 interface PublicEvent {
@@ -31,7 +36,15 @@ interface PublicEvent {
   allowSelfRegister: boolean;
   enableWishlist: boolean;
   enableChat: boolean;
-  status: "OPEN" | "DRAWN";
+  showReportToParticipants: boolean;
+  status: "OPEN" | "DRAWN" | "COMPLETED";
+}
+
+interface ReportRow {
+  santaId: string;
+  santaName: string;
+  recipientId: string;
+  recipientName: string;
 }
 
 interface PublicParticipant {
@@ -45,6 +58,61 @@ interface PublicParticipant {
 interface MeResponse {
   me: { id: string; name: string; wishlist: string };
   recipient: { id: string; name: string; wishlist: string } | null;
+  authMethod?: "pin" | "telegram";
+}
+
+function getTgLogoutStorageKey(slug: string) {
+  return `secretsanta:tg-logged-out:${slug}`;
+}
+
+function getPinSessionStorageKey(slug: string) {
+  return `secretsanta:pin-session-active:${slug}`;
+}
+
+function isTgAutoLoginSuppressed(slug: string): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    return window.sessionStorage.getItem(getTgLogoutStorageKey(slug)) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function setTgAutoLoginSuppressed(slug: string, suppressed: boolean): void {
+  if (typeof window === "undefined") return;
+  try {
+    const key = getTgLogoutStorageKey(slug);
+    if (suppressed) {
+      window.sessionStorage.setItem(key, "1");
+    } else {
+      window.sessionStorage.removeItem(key);
+    }
+  } catch {
+    // Ignore storage errors in restricted webviews
+  }
+}
+
+function isPinSessionActive(slug: string): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    return window.sessionStorage.getItem(getPinSessionStorageKey(slug)) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function setPinSessionActive(slug: string, active: boolean): void {
+  if (typeof window === "undefined") return;
+  try {
+    const key = getPinSessionStorageKey(slug);
+    if (active) {
+      window.sessionStorage.setItem(key, "1");
+    } else {
+      window.sessionStorage.removeItem(key);
+    }
+  } catch {
+    // Ignore storage errors in restricted webviews
+  }
 }
 
 export default function EventPage() {
@@ -54,6 +122,7 @@ export default function EventPage() {
 
   const [event, setEvent] = useState<PublicEvent | null>(null);
   const [participants, setParticipants] = useState<PublicParticipant[]>([]);
+  const [report, setReport] = useState<ReportRow[]>([]);
   const [meData, setMeData] = useState<MeResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [notFound, setNotFound] = useState(false);
@@ -82,59 +151,128 @@ export default function EventPage() {
   const [tgUser, setTgUser] = useState<{ id: string; displayName: string } | null>(
     null
   );
+  const [tgLinkedParticipantId, setTgLinkedParticipantId] = useState<
+    string | null
+  >(null);
+  const [adminAccess, setAdminAccess] = useState<{
+    token: string;
+    organizerParticipantId: string | null;
+    isTelegramCreator: boolean;
+  } | null>(null);
 
-  const loadData = useCallback(async () => {
-    try {
-      const eventRes = await fetch(`/api/events/${slug}`);
-      if (eventRes.status === 404) {
-        setNotFound(true);
-        setLoading(false);
-        return;
-      }
-      const eventJson = await eventRes.json();
-      setEvent(eventJson.event);
-      setParticipants(eventJson.participants || []);
+  const loadData = useCallback(
+    async (options?: { allowTelegramAutoLogin?: boolean }) => {
+      try {
+        const eventRes = await fetch(`/api/events/${slug}`);
+        if (eventRes.status === 404) {
+          setNotFound(true);
+          setLoading(false);
+          return;
+        }
+        const eventJson = await eventRes.json();
+        setEvent(eventJson.event);
+        setParticipants(eventJson.participants || []);
+        setReport(eventJson.report || []);
 
-      const meRes = await fetch(`/api/events/${slug}/me`);
-      if (meRes.ok) {
-        const meJson: MeResponse = await meRes.json();
-        setMeData(meJson);
-        setWishlist(meJson.me.wishlist);
-      } else {
-        setMeData(null);
-        // Attempt silent Telegram Mini App auto-login if running inside Telegram
-        const platform = detectPlatform();
-        if (platform.kind === "telegram" && platform.initData) {
-          setTgInitData(platform.initData);
-          const tgRes = await fetch(`/api/events/${slug}/auth/telegram`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ initData: platform.initData }),
-          });
-          if (tgRes.ok) {
-            const tgJson = await tgRes.json();
-            if (tgJson.matched) {
-              const retryMe = await fetch(`/api/events/${slug}/me`);
-              if (retryMe.ok) {
-                const meJson: MeResponse = await retryMe.json();
-                setMeData(meJson);
-                setWishlist(meJson.me.wishlist);
+        const meRes = await fetch(`/api/events/${slug}/me`);
+        let activeMe: MeResponse | null = null;
+        if (meRes.ok) {
+          const meJson: MeResponse = await meRes.json();
+          if (meJson.authMethod === "pin" && !isPinSessionActive(slug)) {
+            // App/tab was closed and reopened: expire stale PIN session
+            await fetch(`/api/events/${slug}/logout`, { method: "POST" });
+          } else {
+            activeMe = meJson;
+          }
+        }
+
+        if (activeMe) {
+          setMeData(activeMe);
+          setWishlist(activeMe.me.wishlist);
+        } else {
+          setMeData(null);
+          // Attempt silent Telegram Mini App auto-login (or probe-only if user explicitly logged out)
+          const platform = detectPlatform();
+          if (platform.kind === "telegram" && platform.initData) {
+            setTgInitData(platform.initData);
+            const shouldAutoLogin =
+              (options?.allowTelegramAutoLogin ?? true) &&
+              !isTgAutoLoginSuppressed(slug);
+
+            const tgRes = await fetch(`/api/events/${slug}/auth/telegram`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                initData: platform.initData,
+                probeOnly: !shouldAutoLogin,
+              }),
+            });
+            if (tgRes.ok) {
+              const tgJson = await tgRes.json();
+              if (tgJson.telegramUser) {
+                setTgUser(tgJson.telegramUser);
               }
-            } else if (tgJson.telegramUser) {
-              setTgUser(tgJson.telegramUser);
-              setJoinName((prev) => prev || tgJson.telegramUser.displayName);
+              if (tgJson.matched) {
+                setTgLinkedParticipantId(tgJson.participantId ?? null);
+                if (shouldAutoLogin) {
+                  const retryMe = await fetch(`/api/events/${slug}/me`);
+                  if (retryMe.ok) {
+                    const meJson: MeResponse = await retryMe.json();
+                    setMeData(meJson);
+                    setWishlist(meJson.me.wishlist);
+                  }
+                }
+              } else {
+                setTgLinkedParticipantId(null);
+                if (tgJson.telegramUser) {
+                  setJoinName(
+                    (prev) => prev || tgJson.telegramUser.displayName
+                  );
+                }
+              }
             }
           }
         }
+      } finally {
+        setLoading(false);
       }
-    } finally {
-      setLoading(false);
-    }
-  }, [slug]);
+    },
+    [slug]
+  );
 
   useEffect(() => {
     loadData();
   }, [loadData]);
+
+  useEffect(() => {
+    const localEv = getLocalCreatedEvent(slug);
+    const platform = detectPlatform();
+    const isTg = platform.kind === "telegram" && Boolean(platform.initData);
+
+    if (localEv?.adminToken) {
+      setAdminAccess({
+        token: localEv.adminToken,
+        organizerParticipantId: localEv.organizerParticipantId ?? null,
+        isTelegramCreator: false,
+      });
+    }
+
+    if (isTg) {
+      loadMyEvents().then((data) => {
+        const match = data.createdEvents.find((e) => e.slug === slug);
+        if (match?.adminToken) {
+          setAdminAccess({
+            token: match.adminToken,
+            organizerParticipantId:
+              match.organizerParticipantId ??
+              localEv?.organizerParticipantId ??
+              null,
+            isTelegramCreator: true,
+          });
+        }
+      });
+    }
+  }, [slug]);
 
   async function handlePinLogin(e: React.FormEvent) {
     e.preventDefault();
@@ -155,6 +293,35 @@ export default function EventPage() {
       if (!res.ok) {
         setAuthError(data.error || "Помилка входу");
       } else {
+        setPinSessionActive(slug, true);
+        setSelectedParticipant(null);
+        setPin("");
+        await loadData();
+      }
+    } catch {
+      setAuthError("Помилка з'єднання");
+    } finally {
+      setAuthBusy(false);
+    }
+  }
+
+  async function handleTelegramLogin() {
+    if (!tgInitData || authBusy) return;
+    setAuthBusy(true);
+    setAuthError("");
+
+    try {
+      const res = await fetch(`/api/events/${slug}/auth/telegram`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ initData: tgInitData }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setAuthError(data.error || "Помилка входу через Telegram");
+      } else {
+        setPinSessionActive(slug, false);
+        setTgAutoLoginSuppressed(slug, false);
         setSelectedParticipant(null);
         setPin("");
         await loadData();
@@ -185,6 +352,8 @@ export default function EventPage() {
       if (!res.ok) {
         setAuthError(data.error || "Помилка входу через Telegram");
       } else {
+        setPinSessionActive(slug, false);
+        setTgAutoLoginSuppressed(slug, false);
         setSelectedParticipant(null);
         setPin("");
         await loadData();
@@ -198,13 +367,14 @@ export default function EventPage() {
 
   async function handleSelfJoin(e: React.FormEvent) {
     e.preventDefault();
+    const useTelegramJoin = Boolean(tgInitData && !tgLinkedParticipantId);
     if (!joinName.trim() || joinBusy) return;
-    if (!tgInitData && !joinPin.trim()) return;
+    if (!useTelegramJoin && !joinPin.trim()) return;
     setJoinBusy(true);
     setJoinError("");
 
     try {
-      const res = tgInitData
+      const res = useTelegramJoin
         ? await fetch(`/api/events/${slug}/auth/telegram`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
@@ -225,6 +395,12 @@ export default function EventPage() {
       if (!res.ok) {
         setJoinError(data.error || "Не вдалося приєднатися");
       } else {
+        if (useTelegramJoin) {
+          setPinSessionActive(slug, false);
+          setTgAutoLoginSuppressed(slug, false);
+        } else {
+          setPinSessionActive(slug, true);
+        }
         setJoinName("");
         setJoinPin("");
         await loadData();
@@ -258,9 +434,14 @@ export default function EventPage() {
 
   async function handleLogout() {
     await fetch(`/api/events/${slug}/logout`, { method: "POST" });
+    setPinSessionActive(slug, false);
+    setTgAutoLoginSuppressed(slug, true);
     setMeData(null);
     setRevealed(false);
-    await loadData();
+    setSelectedParticipant(null);
+    setPin("");
+    setAuthError("");
+    await loadData({ allowTelegramAutoLogin: false });
   }
 
   if (loading) {
@@ -278,6 +459,12 @@ export default function EventPage() {
         <p className="mt-2 text-sm text-slate-500">
           Перевірте правильність посилання або зверніться до організатора.
         </p>
+        <Link
+          href="/"
+          className="mt-5 inline-flex items-center justify-center rounded-xl bg-rose-600 px-4 py-2 text-xs font-semibold text-white hover:bg-rose-700"
+        >
+          {t.nav.home}
+        </Link>
       </div>
     );
   }
@@ -311,18 +498,46 @@ export default function EventPage() {
           )}
         </div>
 
-        <div className="mt-3">
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
           <span
             className={`inline-block rounded-full px-2.5 py-0.5 text-xs font-semibold ${
-              event.status === "DRAWN"
+              event.status === "COMPLETED"
+                ? "bg-indigo-100 text-indigo-800"
+                : event.status === "DRAWN"
                 ? "bg-emerald-100 text-emerald-800"
                 : "bg-amber-100 text-amber-800"
             }`}
           >
-            {event.status === "DRAWN"
+            {event.status === "COMPLETED"
+              ? t.event.statusCompleted
+              : event.status === "DRAWN"
               ? t.event.statusDrawn
               : t.event.statusOpen}
           </span>
+
+          {(() => {
+            const canShowAdminButton = Boolean(
+              adminAccess &&
+                (meData
+                  ? adminAccess.organizerParticipantId
+                    ? meData.me.id === adminAccess.organizerParticipantId
+                    : adminAccess.isTelegramCreator &&
+                      meData.authMethod === "telegram"
+                  : !adminAccess.organizerParticipantId)
+            );
+            if (!canShowAdminButton || !adminAccess) return null;
+            return (
+              <Link
+                href={`/event/${slug}/admin?token=${encodeURIComponent(
+                  adminAccess.token
+                )}`}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800"
+              >
+                <Settings className="h-3.5 w-3.5" />
+                <span>{t.nav.adminPanel}</span>
+              </Link>
+            );
+          })()}
         </div>
 
         {(event.budget || event.eventDate || event.location) && (
@@ -363,6 +578,39 @@ export default function EventPage() {
           </p>
         )}
       </section>
+
+      {/* Completed Event Report / Notice */}
+      {event.status === "COMPLETED" &&
+        (report.length > 0 ? (
+          <section className="rounded-3xl border border-indigo-200 bg-white p-6 shadow-sm space-y-4">
+            <div className="flex items-center gap-2">
+              <Trophy className="h-5 w-5 text-indigo-600" />
+              <h2 className="text-lg font-bold text-slate-900">
+                {t.event.reportTitle}
+              </h2>
+            </div>
+            <div className="divide-y divide-slate-100 rounded-2xl border border-slate-200 bg-slate-50/60">
+              {report.map((row) => (
+                <div
+                  key={`${row.santaId}-${row.recipientId}`}
+                  className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-sm"
+                >
+                  <span className="font-semibold text-slate-900">
+                    {row.santaName}
+                  </span>
+                  <ArrowRight className="h-4 w-4 text-indigo-500 shrink-0" />
+                  <span className="font-semibold text-rose-700">
+                    {row.recipientName}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </section>
+        ) : (
+          <div className="rounded-2xl border border-indigo-200 bg-indigo-50 p-5 text-sm font-medium text-indigo-900">
+            {t.event.completedNotice}
+          </div>
+        ))}
 
       {/* Logged-in Participant View */}
       {meData ? (
@@ -471,9 +719,13 @@ export default function EventPage() {
           )}
 
           {/* Anonymous Chat */}
-          {event.status === "DRAWN" && event.enableChat && (
-            <AnonymousChat slug={slug} />
-          )}
+          {(event.status === "DRAWN" || event.status === "COMPLETED") &&
+            event.enableChat && (
+              <AnonymousChat
+                slug={slug}
+                readOnly={event.status === "COMPLETED"}
+              />
+            )}
         </>
       ) : (
         /* Login / Select Participant View */
@@ -536,79 +788,115 @@ export default function EventPage() {
                         </span>
                       </button>
 
-                      {isSelected && (
-                        <form
-                          onSubmit={(e) => {
-                            if (tgInitData && !p.hasTelegram) {
-                              e.preventDefault();
-                              handleTelegramClaim(p);
-                            } else {
-                              handlePinLogin(e);
-                            }
-                          }}
-                          className="border-t border-rose-200/80 px-3.5 pb-4 pt-3"
-                        >
-                          <div className="flex items-center gap-2 text-xs font-bold text-slate-800">
-                            <KeyRound className="h-3.5 w-3.5 text-rose-600" />
-                            <span>
-                              {t.event.enterPinTitle} {p.name}
-                            </span>
-                          </div>
-                          {tgInitData && !p.hasPin && !p.hasTelegram ? (
-                            <div className="mt-2 space-y-3">
-                              <p className="text-xs text-slate-600">
-                                Прив&apos;яжіть цей профіль до вашого Telegram-акаунту ({tgUser?.displayName || "Telegram"}), щоб входити автоматично без PIN-коду.
-                              </p>
-                              <button
-                                type="submit"
-                                disabled={authBusy}
-                                className="w-full rounded-xl bg-sky-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-sky-700 disabled:opacity-50 cursor-pointer"
-                              >
-                                Увійти через Telegram
-                              </button>
-                            </div>
-                          ) : (
-                            <>
-                              <p className="mt-1 text-xs text-slate-600">
-                                {tgInitData && p.hasPin && !p.hasTelegram
-                                  ? "Введіть ваш PIN-код один раз, щоб прив'язати Telegram-акаунт."
-                                  : p.hasPin
-                                  ? t.event.enterPinHint
-                                  : t.event.createPinHint}
-                              </p>
+                      {isSelected && (() => {
+                        const isMyTelegramProfile = Boolean(
+                          tgInitData && tgLinkedParticipantId === p.id
+                        );
+                        const canLinkTelegram = Boolean(
+                          tgInitData && !tgLinkedParticipantId && !p.hasTelegram
+                        );
+                        const isTelegramOnlyOtherProfile = Boolean(
+                          p.hasTelegram && !p.hasPin && !isMyTelegramProfile
+                        );
 
-                              <div className="mt-3 flex flex-col gap-2 sm:flex-row">
-                                <input
-                                  type="password"
-                                  inputMode="numeric"
-                                  minLength={4}
-                                  maxLength={8}
-                                  required
-                                  autoFocus
-                                  value={pin}
-                                  onChange={(e) => setPin(e.target.value)}
-                                  placeholder={t.event.pinPlaceholder}
-                                  className="flex-1 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm focus:border-rose-500 focus:outline-none"
-                                />
+                        return (
+                          <form
+                            onSubmit={(e) => {
+                              if (isTelegramOnlyOtherProfile) {
+                                e.preventDefault();
+                                return;
+                              }
+                              if (isMyTelegramProfile) {
+                                e.preventDefault();
+                                handleTelegramLogin();
+                              } else if (canLinkTelegram) {
+                                e.preventDefault();
+                                handleTelegramClaim(p);
+                              } else {
+                                handlePinLogin(e);
+                              }
+                            }}
+                            className="border-t border-rose-200/80 px-3.5 pb-4 pt-3"
+                          >
+                            <div className="flex items-center gap-2 text-xs font-bold text-slate-800">
+                              <KeyRound className="h-3.5 w-3.5 text-rose-600" />
+                              <span>
+                                {t.event.enterPinTitle} {p.name}
+                              </span>
+                            </div>
+                            {isMyTelegramProfile ? (
+                              <div className="mt-2 space-y-3">
+                                <p className="text-xs text-slate-600">
+                                  Цей профіль прив&apos;язаний до вашого Telegram-акаунту ({tgUser?.displayName || "Telegram"}).
+                                </p>
                                 <button
                                   type="submit"
                                   disabled={authBusy}
-                                  className="rounded-xl bg-rose-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-rose-700 disabled:opacity-50 cursor-pointer"
+                                  className="w-full rounded-xl bg-sky-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-sky-700 disabled:opacity-50 cursor-pointer"
                                 >
-                                  {tgInitData && p.hasPin && !p.hasTelegram
-                                    ? "Прив'язати Telegram"
-                                    : t.event.loginButton}
+                                  Увійти через Telegram
                                 </button>
                               </div>
-                            </>
-                          )}
-                          {authError && (
-                            <p className="mt-2 text-xs font-medium text-rose-600">
-                              {authError}
-                            </p>
-                          )}
-                        </form>
-                      )}
+                            ) : isTelegramOnlyOtherProfile ? (
+                              <p className="mt-2 rounded-xl bg-sky-50 px-3 py-2.5 text-xs text-sky-900">
+                                Цей профіль прив&apos;язаний до Telegram. Увійти в нього можна лише через відповідний Telegram-акаунт у Telegram Mini App.
+                              </p>
+                            ) : canLinkTelegram && !p.hasPin ? (
+                              <div className="mt-2 space-y-3">
+                                <p className="text-xs text-slate-600">
+                                  Прив&apos;яжіть цей профіль до вашого Telegram-акаунту ({tgUser?.displayName || "Telegram"}), щоб входити автоматично без PIN-коду.
+                                </p>
+                                <button
+                                  type="submit"
+                                  disabled={authBusy}
+                                  className="w-full rounded-xl bg-sky-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-sky-700 disabled:opacity-50 cursor-pointer"
+                                >
+                                  Увійти через Telegram
+                                </button>
+                              </div>
+                            ) : (
+                              <>
+                                <p className="mt-1 text-xs text-slate-600">
+                                  {canLinkTelegram && p.hasPin
+                                    ? "Введіть ваш PIN-код один раз, щоб прив'язати Telegram-акаунт."
+                                    : p.hasPin
+                                    ? t.event.enterPinHint
+                                    : t.event.createPinHint}
+                                </p>
+
+                                <div className="mt-3 flex flex-col gap-2 sm:flex-row">
+                                  <input
+                                    type="password"
+                                    inputMode="numeric"
+                                    minLength={4}
+                                    maxLength={8}
+                                    required
+                                    autoFocus
+                                    value={pin}
+                                    onChange={(e) => setPin(e.target.value)}
+                                    placeholder={t.event.pinPlaceholder}
+                                    className="flex-1 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm focus:border-rose-500 focus:outline-none"
+                                  />
+                                  <button
+                                    type="submit"
+                                    disabled={authBusy}
+                                    className="rounded-xl bg-rose-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-rose-700 disabled:opacity-50 cursor-pointer"
+                                  >
+                                    {canLinkTelegram && p.hasPin
+                                      ? "Прив'язати Telegram"
+                                      : t.event.loginButton}
+                                  </button>
+                                </div>
+                              </>
+                            )}
+                            {authError && (
+                              <p className="mt-2 text-xs font-medium text-rose-600">
+                                {authError}
+                              </p>
+                            )}
+                          </form>
+                        );
+                      })()}
                     </div>
                   );
                 })}
@@ -616,57 +904,70 @@ export default function EventPage() {
             )}
           </section>
 
-          {event.allowSelfRegister && event.status === "OPEN" && (
-            <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
-              <div className="flex items-center gap-2">
-                <UserPlus className="h-5 w-5 text-emerald-600" />
-                <h2 className="text-lg font-bold text-slate-900">
-                  {t.event.joinSelfTitle}
-                </h2>
-              </div>
+          {event.allowSelfRegister && event.status === "OPEN" && (() => {
+            const canSelfRegisterViaTelegram = Boolean(
+              tgInitData && !tgLinkedParticipantId
+            );
+            return (
+              <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
+                <div className="flex items-center gap-2">
+                  <UserPlus className="h-5 w-5 text-emerald-600" />
+                  <h2 className="text-lg font-bold text-slate-900">
+                    {t.event.joinSelfTitle}
+                  </h2>
+                </div>
 
-              <form onSubmit={handleSelfJoin} className="mt-4 space-y-3">
-                <div className={`grid gap-3 ${tgInitData ? "" : "sm:grid-cols-2"}`}>
-                  <input
-                    type="text"
-                    required
-                    maxLength={60}
-                    value={joinName}
-                    onChange={(e) => setJoinName(e.target.value)}
-                    placeholder={t.event.joinNamePlaceholder}
-                    className="rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm focus:border-emerald-500 focus:outline-none"
-                  />
-                  {!tgInitData && (
+                <form onSubmit={handleSelfJoin} className="mt-4 space-y-3">
+                  <div
+                    className={`grid gap-3 ${
+                      canSelfRegisterViaTelegram ? "" : "sm:grid-cols-2"
+                    }`}
+                  >
                     <input
-                      type="password"
-                      inputMode="numeric"
+                      type="text"
                       required
-                      minLength={4}
-                      maxLength={8}
-                      value={joinPin}
-                      onChange={(e) => setJoinPin(e.target.value)}
-                      placeholder={t.event.joinPinPlaceholder}
+                      maxLength={60}
+                      value={joinName}
+                      onChange={(e) => setJoinName(e.target.value)}
+                      placeholder={t.event.joinNamePlaceholder}
                       className="rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm focus:border-emerald-500 focus:outline-none"
                     />
+                    {!canSelfRegisterViaTelegram && (
+                      <input
+                        type="password"
+                        inputMode="numeric"
+                        required
+                        minLength={4}
+                        maxLength={8}
+                        value={joinPin}
+                        onChange={(e) => setJoinPin(e.target.value)}
+                        placeholder={t.event.joinPinPlaceholder}
+                        className="rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm focus:border-emerald-500 focus:outline-none"
+                      />
+                    )}
+                  </div>
+                  {joinError && (
+                    <p className="text-xs font-medium text-rose-600">
+                      {joinError}
+                    </p>
                   )}
-                </div>
-                {joinError && (
-                  <p className="text-xs font-medium text-rose-600">{joinError}</p>
-                )}
-                <button
-                  type="submit"
-                  disabled={joinBusy}
-                  className={`rounded-xl px-5 py-2.5 text-sm font-semibold text-white disabled:opacity-50 cursor-pointer ${
-                    tgInitData
-                      ? "bg-sky-600 hover:bg-sky-700"
-                      : "bg-emerald-600 hover:bg-emerald-700"
-                  }`}
-                >
-                  {tgInitData ? "Приєднатися через Telegram" : t.event.joinButton}
-                </button>
-              </form>
-            </section>
-          )}
+                  <button
+                    type="submit"
+                    disabled={joinBusy}
+                    className={`rounded-xl px-5 py-2.5 text-sm font-semibold text-white disabled:opacity-50 cursor-pointer ${
+                      canSelfRegisterViaTelegram
+                        ? "bg-sky-600 hover:bg-sky-700"
+                        : "bg-emerald-600 hover:bg-emerald-700"
+                    }`}
+                  >
+                    {canSelfRegisterViaTelegram
+                      ? "Приєднатися через Telegram"
+                      : t.event.joinButton}
+                  </button>
+                </form>
+              </section>
+            );
+          })()}
         </>
       )}
     </main>

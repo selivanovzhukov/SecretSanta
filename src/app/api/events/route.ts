@@ -92,9 +92,11 @@ export async function POST(request: Request) {
       createdAt: now,
     });
 
+    let organizerParticipantId: string | null = null;
     if (organizerName) {
+      organizerParticipantId = crypto.randomUUID();
       await db.insert(participants).values({
-        id: crypto.randomUUID(),
+        id: organizerParticipantId,
         eventId,
         name: organizerName,
         pinHash: null,
@@ -126,7 +128,7 @@ export async function POST(request: Request) {
     }
 
     return NextResponse.json(
-      { slug, adminToken, telegramNotified },
+      { slug, adminToken, organizerParticipantId, telegramNotified },
       { status: 201 }
     );
   } catch (err) {

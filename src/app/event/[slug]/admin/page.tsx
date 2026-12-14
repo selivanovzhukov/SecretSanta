@@ -2,23 +2,31 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { useParams, useSearchParams } from "next/navigation";
+import { useParams, useRouter, useSearchParams } from "next/navigation";
 import {
+  AlertTriangle,
   ArrowLeft,
+  ArrowRight,
   Ban,
   CheckCircle2,
+  Flag,
   Link2,
   RotateCcw,
   Settings,
   ShieldAlert,
   Shuffle,
   Trash2,
+  Trophy,
   UserPlus,
   Users,
 } from "lucide-react";
 import { ConfirmModal } from "@/components/ConfirmModal";
 import { CopyButton } from "@/components/CopyButton";
 import { getDictionary } from "@/lib/i18n";
+import {
+  removeLocalCreatedEvent,
+  saveLocalCreatedEvent,
+} from "@/lib/my-events";
 
 interface AdminEvent {
   id: string;
@@ -31,7 +39,15 @@ interface AdminEvent {
   allowSelfRegister: boolean;
   enableWishlist: boolean;
   enableChat: boolean;
-  status: "OPEN" | "DRAWN";
+  showReportToParticipants: boolean;
+  status: "OPEN" | "DRAWN" | "COMPLETED";
+}
+
+interface ReportRow {
+  santaId: string;
+  santaName: string;
+  recipientId: string;
+  recipientName: string;
 }
 
 interface AdminParticipant {
@@ -49,6 +65,7 @@ interface Exclusion {
 
 export default function AdminPage() {
   const params = useParams<{ slug: string }>();
+  const router = useRouter();
   const searchParams = useSearchParams();
   const slug = params.slug;
   const token = searchParams.get("token") || "";
@@ -58,6 +75,7 @@ export default function AdminPage() {
   const [event, setEvent] = useState<AdminEvent | null>(null);
   const [participants, setParticipants] = useState<AdminParticipant[]>([]);
   const [exclusions, setExclusions] = useState<Exclusion[]>([]);
+  const [report, setReport] = useState<ReportRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [unauthorized, setUnauthorized] = useState(false);
 
@@ -71,10 +89,18 @@ export default function AdminPage() {
   const [exMutual, setExMutual] = useState(true);
   const [exError, setExError] = useState("");
 
-  // Draw
+  // Draw, Complete & Delete
   const [drawError, setDrawError] = useState("");
   const [drawBusy, setDrawBusy] = useState(false);
   const [confirmRedraw, setConfirmRedraw] = useState(false);
+  const [confirmComplete, setConfirmComplete] = useState(false);
+  const [completeBusy, setCompleteBusy] = useState(false);
+  const [showReportToParticipants, setShowReportToParticipants] =
+    useState(false);
+  const [togglingReport, setTogglingReport] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [deleteBusy, setDeleteBusy] = useState(false);
+  const [deleteError, setDeleteError] = useState("");
 
   // Settings
   const [title, setTitle] = useState("");
@@ -124,6 +150,16 @@ export default function AdminPage() {
       setEvent(data.event);
       setParticipants(data.participants || []);
       setExclusions(data.exclusions || []);
+      setReport(data.report || []);
+      setShowReportToParticipants(Boolean(data.event.showReportToParticipants));
+
+      saveLocalCreatedEvent({
+        slug,
+        title: data.event.title,
+        status: data.event.status,
+        eventDate: data.event.eventDate,
+        adminToken: token,
+      });
 
       setTitle(data.event.title);
       setBudget(data.event.budget);
@@ -228,13 +264,91 @@ export default function AdminPage() {
     setDrawBusy(true);
     setDrawError("");
     try {
-      await fetch(`/api/events/${slug}/draw`, {
+      const res = await fetch(`/api/events/${slug}/draw`, {
         method: "DELETE",
         headers: { "x-admin-token": token },
       });
-      await loadData();
+      const data = await res.json();
+      if (!res.ok) {
+        setDrawError(data.error || "Не вдалося скинути жеребкування");
+      } else {
+        await loadData();
+      }
     } finally {
       setDrawBusy(false);
+    }
+  }
+
+  async function handleCompleteEvent() {
+    setConfirmComplete(false);
+    setCompleteBusy(true);
+    setDrawError("");
+    try {
+      const res = await fetch(`/api/events/${slug}/complete`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-admin-token": token,
+        },
+        body: JSON.stringify({
+          showReportToParticipants,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setDrawError(data.error || "Не вдалося завершити подію");
+      } else {
+        await loadData();
+      }
+    } finally {
+      setCompleteBusy(false);
+    }
+  }
+
+  async function handleToggleReportVisibility(nextValue: boolean) {
+    setTogglingReport(true);
+    setShowReportToParticipants(nextValue);
+    try {
+      const res = await fetch(`/api/events/${slug}/admin`, {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          "x-admin-token": token,
+        },
+        body: JSON.stringify({ showReportToParticipants: nextValue }),
+      });
+      if (!res.ok) {
+        setShowReportToParticipants(!nextValue);
+      } else {
+        await loadData();
+      }
+    } catch {
+      setShowReportToParticipants(!nextValue);
+    } finally {
+      setTogglingReport(false);
+    }
+  }
+
+  async function handleDeleteEvent() {
+    setConfirmDelete(false);
+    setDeleteBusy(true);
+    setDeleteError("");
+    try {
+      const res = await fetch(`/api/events/${slug}/admin`, {
+        method: "DELETE",
+        headers: { "x-admin-token": token },
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setDeleteError(data.error || "Не вдалося видалити подію");
+        setDeleteBusy(false);
+      } else {
+        removeLocalCreatedEvent(slug);
+        router.push("/");
+      }
+    } catch {
+      setDeleteError("Помилка з'єднання");
+      setDeleteBusy(false);
     }
   }
 
@@ -283,6 +397,21 @@ export default function AdminPage() {
         <p className="mt-2 text-sm text-slate-500">
           Потрібне дійсне секретне посилання організатора з токеном доступу.
         </p>
+        <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
+          <Link
+            href={`/event/${slug}`}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" />
+            <span>{t.admin.backToEvent}</span>
+          </Link>
+          <Link
+            href="/"
+            className="inline-flex items-center justify-center rounded-xl bg-rose-600 px-4 py-2 text-xs font-semibold text-white hover:bg-rose-700"
+          >
+            {t.nav.home}
+          </Link>
+        </div>
       </div>
     );
   }
@@ -387,12 +516,18 @@ export default function AdminPage() {
           </div>
           <span
             className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${
-              event.status === "DRAWN"
+              event.status === "COMPLETED"
+                ? "bg-indigo-100 text-indigo-800"
+                : event.status === "DRAWN"
                 ? "bg-emerald-100 text-emerald-800"
                 : "bg-amber-100 text-amber-800"
             }`}
           >
-            {event.status === "DRAWN" ? t.event.statusDrawn : t.event.statusOpen}
+            {event.status === "COMPLETED"
+              ? t.event.statusCompleted
+              : event.status === "DRAWN"
+              ? t.event.statusDrawn
+              : t.event.statusOpen}
           </span>
         </div>
 
@@ -416,24 +551,96 @@ export default function AdminPage() {
               <span>{t.admin.drawButton}</span>
             </button>
           </div>
-        ) : (
+        ) : event.status === "DRAWN" ? (
           <div className="mt-4 space-y-3">
             <div className="flex items-center gap-2 text-sm font-medium text-emerald-700">
               <CheckCircle2 className="h-4 w-4" />
               <span>Пари сформовані! Учасники вже можуть переглядати результати.</span>
             </div>
-            <button
-              type="button"
-              disabled={drawBusy}
-              onClick={() => setConfirmRedraw(true)}
-              className="inline-flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-100 cursor-pointer"
-            >
-              <RotateCcw className="h-3.5 w-3.5" />
-              <span>{t.admin.redrawButton}</span>
-            </button>
+            {drawError && (
+              <p className="rounded-xl bg-rose-50 px-3.5 py-2.5 text-xs font-medium text-rose-700">
+                {drawError}
+              </p>
+            )}
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={completeBusy || drawBusy}
+                onClick={() => setConfirmComplete(true)}
+                className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-50 cursor-pointer"
+              >
+                <Flag className="h-3.5 w-3.5" />
+                <span>{t.admin.completeButton}</span>
+              </button>
+              <button
+                type="button"
+                disabled={drawBusy || completeBusy}
+                onClick={() => setConfirmRedraw(true)}
+                className="inline-flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-100 disabled:opacity-50 cursor-pointer"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                <span>{t.admin.redrawButton}</span>
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div className="mt-4 flex items-center gap-2 text-sm font-medium text-indigo-700">
+            <CheckCircle2 className="h-4 w-4" />
+            <span>Подію завершено! Перегляньте підсумковий звіт нижче.</span>
           </div>
         )}
       </section>
+
+      {/* Event Report (only when COMPLETED) */}
+      {event.status === "COMPLETED" && (
+        <section className="rounded-2xl border border-indigo-200 bg-white p-5 shadow-xs space-y-4">
+          <div className="flex items-center gap-2">
+            <Trophy className="h-5 w-5 text-indigo-600" />
+            <h2 className="text-lg font-bold text-slate-900">
+              {t.admin.reportTitle}
+            </h2>
+          </div>
+
+          <div className="rounded-xl border border-indigo-100 bg-indigo-50/70 p-3.5 space-y-1.5">
+            <label className="flex cursor-pointer items-center gap-2.5 text-sm font-medium text-slate-800">
+              <input
+                type="checkbox"
+                checked={showReportToParticipants}
+                disabled={togglingReport}
+                onChange={(e) =>
+                  handleToggleReportVisibility(e.target.checked)
+                }
+                className="h-4 w-4 rounded accent-indigo-600"
+              />
+              <span>{t.admin.showReportToParticipantsLabel}</span>
+            </label>
+            <p className="text-xs text-slate-600 pl-6.5">
+              {showReportToParticipants
+                ? t.admin.reportVisibleHint
+                : t.admin.reportHiddenHint}
+            </p>
+          </div>
+
+          {report.length > 0 && (
+            <div className="divide-y divide-slate-100 rounded-xl border border-slate-200 bg-slate-50/60">
+              {report.map((row) => (
+                <div
+                  key={`${row.santaId}-${row.recipientId}`}
+                  className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 text-sm"
+                >
+                  <span className="font-semibold text-slate-900">
+                    {row.santaName}
+                  </span>
+                  <ArrowRight className="h-4 w-4 text-indigo-500 shrink-0" />
+                  <span className="font-semibold text-rose-700">
+                    {row.recipientName}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
 
       {/* Participants */}
       <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
@@ -688,6 +895,31 @@ export default function AdminPage() {
         </form>
       </section>
 
+      {/* Danger Zone */}
+      <section className="rounded-2xl border border-rose-200 bg-rose-50/40 p-5 shadow-xs space-y-3">
+        <div className="flex items-center gap-2">
+          <AlertTriangle className="h-5 w-5 text-rose-600" />
+          <h2 className="text-lg font-bold text-rose-900">
+            {t.admin.dangerZoneTitle}
+          </h2>
+        </div>
+        <p className="text-xs text-rose-800/80">{t.admin.deleteEventHint}</p>
+        {deleteError && (
+          <p className="rounded-xl bg-rose-100 px-3.5 py-2 text-xs font-medium text-rose-700">
+            {deleteError}
+          </p>
+        )}
+        <button
+          type="button"
+          disabled={deleteBusy}
+          onClick={() => setConfirmDelete(true)}
+          className="inline-flex items-center gap-2 rounded-xl bg-rose-600 px-4 py-2 text-xs font-semibold text-white hover:bg-rose-700 disabled:opacity-50 cursor-pointer"
+        >
+          <Trash2 className="h-3.5 w-3.5" />
+          <span>{t.admin.deleteEventButton}</span>
+        </button>
+      </section>
+
       <ConfirmModal
         open={confirmRedraw}
         title={t.admin.redrawButton}
@@ -696,6 +928,25 @@ export default function AdminPage() {
         confirmLabel="Скинути"
         onConfirm={handleResetDraw}
         onCancel={() => setConfirmRedraw(false)}
+      />
+
+      <ConfirmModal
+        open={confirmComplete}
+        title={t.admin.completeConfirmTitle}
+        message={t.admin.completeConfirmMessage}
+        confirmLabel={t.admin.completeConfirmButton}
+        onConfirm={handleCompleteEvent}
+        onCancel={() => setConfirmComplete(false)}
+      />
+
+      <ConfirmModal
+        open={confirmDelete}
+        title={t.admin.deleteConfirmTitle}
+        message={t.admin.deleteConfirmMessage}
+        danger
+        confirmLabel={t.admin.deleteConfirmButton}
+        onConfirm={handleDeleteEvent}
+        onCancel={() => setConfirmDelete(false)}
       />
     </main>
   );

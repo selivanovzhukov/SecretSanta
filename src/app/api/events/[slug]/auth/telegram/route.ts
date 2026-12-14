@@ -16,12 +16,12 @@ import {
 } from "@/lib/telegram";
 
 function withSessionCookie(slug: string, participantId: string, body: object) {
-  const token = signSessionToken(slug, participantId);
+  const token = signSessionToken(slug, participantId, "telegram");
   const response = NextResponse.json(body);
   response.cookies.set(
     getSessionCookieName(slug),
     token,
-    getSessionCookieOptions()
+    getSessionCookieOptions({ persistent: true })
   );
   return response;
 }
@@ -51,6 +51,11 @@ export async function POST(
 
     const tgUserId = String(verified.user.id);
     const displayName = formatTelegramDisplayName(verified.user);
+    const probeOnly = body.probeOnly === true;
+    const participantId =
+      typeof body.participantId === "string" ? body.participantId.trim() : "";
+    const registerName =
+      typeof body.name === "string" ? body.name.trim().slice(0, 60) : "";
 
     // Check if this Telegram user is already linked to a participant in this event
     const [existingLinked] = await db
@@ -64,6 +69,23 @@ export async function POST(
       );
 
     if (existingLinked) {
+      if (probeOnly) {
+        return NextResponse.json({
+          ok: true,
+          matched: true,
+          participantId: existingLinked.id,
+          telegramUser: {
+            id: tgUserId,
+            displayName,
+          },
+        });
+      }
+      if (participantId && participantId !== existingLinked.id) {
+        return jsonError(
+          "Ваш Telegram-акаунт уже прив'язаний до іншого учасника цієї події",
+          409
+        );
+      }
       return withSessionCookie(slug, existingLinked.id, {
         ok: true,
         matched: true,
@@ -72,11 +94,6 @@ export async function POST(
     }
 
     // Mode 1: Auto-login probe (no participantId and no name)
-    const participantId =
-      typeof body.participantId === "string" ? body.participantId.trim() : "";
-    const registerName =
-      typeof body.name === "string" ? body.name.trim().slice(0, 60) : "";
-
     if (!participantId && !registerName) {
       return NextResponse.json({
         ok: true,

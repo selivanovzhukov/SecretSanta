@@ -5,51 +5,14 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Calendar, Gift, Settings, Sparkles } from "lucide-react";
 import { getDictionary } from "@/lib/i18n";
+import {
+  type CreatedEventItem,
+  type ParticipatingEventItem,
+  loadMyEvents,
+  readLocalCreatedEvents,
+  saveLocalCreatedEvent,
+} from "@/lib/my-events";
 import { detectPlatform } from "@/lib/platform";
-
-interface CreatedEventItem {
-  slug: string;
-  title: string;
-  status?: "OPEN" | "DRAWN";
-  eventDate?: string;
-  adminToken?: string | null;
-  createdAt?: number;
-}
-
-interface ParticipatingEventItem {
-  slug: string;
-  title: string;
-  status: "OPEN" | "DRAWN";
-  eventDate?: string;
-  participantName?: string;
-}
-
-const LOCAL_EVENTS_KEY = "ss_created_events_v1";
-
-function readLocalCreatedEvents(): CreatedEventItem[] {
-  if (typeof window === "undefined") return [];
-  try {
-    const raw = window.localStorage.getItem(LOCAL_EVENTS_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
-}
-
-function saveLocalCreatedEvent(item: CreatedEventItem) {
-  if (typeof window === "undefined") return;
-  try {
-    const existing = readLocalCreatedEvents().filter(
-      (e) => e.slug !== item.slug
-    );
-    const next = [item, ...existing].slice(0, 20);
-    window.localStorage.setItem(LOCAL_EVENTS_KEY, JSON.stringify(next));
-  } catch {
-    // Ignore storage quota or private mode errors
-  }
-}
 
 export default function HomePage() {
   const t = getDictionary("uk");
@@ -82,31 +45,18 @@ export default function HomePage() {
     const platform = detectPlatform();
     if (platform.kind === "telegram" && platform.initData) {
       setTgInitData(platform.initData);
-      fetch("/api/events/mine", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ initData: platform.initData }),
-      })
-        .then((res) => (res.ok ? res.json() : null))
-        .then((data) => {
-          if (!data) return;
-          const serverCreated: CreatedEventItem[] = data.createdEvents || [];
-          const seen = new Set(serverCreated.map((e) => e.slug));
-          const merged = [
-            ...serverCreated,
-            ...localItems.filter((e) => !seen.has(e.slug)),
-          ];
-          setCreatedEvents(merged);
+    }
 
-          const createdSlugs = new Set(merged.map((e) => e.slug));
-          const serverPart: ParticipatingEventItem[] = (
-            data.participatingEvents || []
-          ).filter((p: ParticipatingEventItem) => !createdSlugs.has(p.slug));
-          setParticipatingEvents(serverPart);
-        })
-        .catch(() => {
-          // Non-fatal: keep local list
-        });
+    loadMyEvents().then((data) => {
+      setCreatedEvents(data.createdEvents);
+      setParticipatingEvents(data.participatingEvents);
+    });
+
+    if (window.location.hash === "#create-event") {
+      setTimeout(() => {
+        const el = document.getElementById("create-event");
+        el?.scrollIntoView({ behavior: "smooth", block: "start" });
+      }, 100);
     }
   }, []);
 
@@ -147,6 +97,7 @@ export default function HomePage() {
         status: "OPEN",
         eventDate: eventDate.trim(),
         adminToken: data.adminToken,
+        organizerParticipantId: data.organizerParticipantId ?? null,
         createdAt: Date.now(),
       });
 
@@ -200,12 +151,16 @@ export default function HomePage() {
                         {ev.status && (
                           <span
                             className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${
-                              ev.status === "DRAWN"
+                              ev.status === "COMPLETED"
+                                ? "bg-indigo-100 text-indigo-800"
+                                : ev.status === "DRAWN"
                                 ? "bg-emerald-100 text-emerald-800"
                                 : "bg-amber-100 text-amber-800"
                             }`}
                           >
-                            {ev.status === "DRAWN"
+                            {ev.status === "COMPLETED"
+                              ? t.event.statusCompleted
+                              : ev.status === "DRAWN"
                               ? t.event.statusDrawn
                               : t.event.statusOpen}
                           </span>
@@ -267,12 +222,16 @@ export default function HomePage() {
                     </div>
                     <span
                       className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold ${
-                        ev.status === "DRAWN"
+                        ev.status === "COMPLETED"
+                          ? "bg-indigo-100 text-indigo-800"
+                          : ev.status === "DRAWN"
                           ? "bg-emerald-100 text-emerald-800"
                           : "bg-amber-100 text-amber-800"
                       }`}
                     >
-                      {ev.status === "DRAWN"
+                      {ev.status === "COMPLETED"
+                        ? t.event.statusCompleted
+                        : ev.status === "DRAWN"
                         ? t.event.statusDrawn
                         : t.event.statusOpen}
                     </span>
@@ -284,7 +243,10 @@ export default function HomePage() {
         </section>
       )}
 
-      <section className="rounded-3xl border border-slate-200 bg-white p-6 shadow-sm sm:p-8">
+      <section
+        id="create-event"
+        className="scroll-mt-20 rounded-3xl border border-slate-200 bg-white p-6 shadow-sm sm:p-8"
+      >
         <div className="mb-6">
           <h2 className="text-xl font-bold text-slate-900">
             {t.home.createTitle}

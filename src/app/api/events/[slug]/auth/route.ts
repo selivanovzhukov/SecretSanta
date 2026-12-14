@@ -46,6 +46,12 @@ export async function POST(
     }
 
     if (!participant.pinHash) {
+      if (participant.telegramUserId) {
+        return jsonError(
+          "Цей профіль прив'язаний до Telegram. Увійдіть через Telegram Mini App.",
+          403
+        );
+      }
       // First-time claim: set PIN
       const newHash = hashPin(pin);
       await db
@@ -59,12 +65,12 @@ export async function POST(
       }
     }
 
-    const token = signSessionToken(slug, participant.id);
+    const token = signSessionToken(slug, participant.id, "pin");
     const response = NextResponse.json({ ok: true });
     response.cookies.set(
       getSessionCookieName(slug),
       token,
-      getSessionCookieOptions()
+      getSessionCookieOptions({ persistent: false })
     );
     return response;
   } catch (err) {

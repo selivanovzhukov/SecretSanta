@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { asc, eq } from "drizzle-orm";
 import { db } from "@/db";
-import { exclusions, participants } from "@/db/schema";
+import { assignments, exclusions, participants } from "@/db/schema";
 import { getEventBySlug, jsonError } from "@/lib/api-helpers";
 import { verifyAdminToken } from "@/lib/auth";
 
@@ -50,6 +50,38 @@ export async function GET(
       .where(eq(exclusions.eventId, event.id));
   }
 
+  let report:
+    | {
+        santaId: string;
+        santaName: string;
+        recipientId: string;
+        recipientName: string;
+      }[]
+    | undefined;
+
+  if (
+    event.status === "COMPLETED" &&
+    (isAdmin || event.showReportToParticipants)
+  ) {
+    const assignmentRows = await db
+      .select({
+        santaId: assignments.santaId,
+        recipientId: assignments.recipientId,
+      })
+      .from(assignments)
+      .where(eq(assignments.eventId, event.id));
+
+    const nameById = new Map(rows.map((p) => [p.id, p.name]));
+    report = assignmentRows
+      .map((a) => ({
+        santaId: a.santaId,
+        santaName: nameById.get(a.santaId) || "?",
+        recipientId: a.recipientId,
+        recipientName: nameById.get(a.recipientId) || "?",
+      }))
+      .sort((a, b) => a.santaName.localeCompare(b.santaName, "uk"));
+  }
+
   return NextResponse.json({
     event: {
       id: event.id,
@@ -62,10 +94,12 @@ export async function GET(
       allowSelfRegister: event.allowSelfRegister,
       enableWishlist: event.enableWishlist,
       enableChat: event.enableChat,
+      showReportToParticipants: event.showReportToParticipants,
       status: event.status,
       createdAt: event.createdAt,
     },
     participants: publicParticipants,
     ...(isAdmin ? { exclusions: eventExclusions } : {}),
+    ...(report ? { report } : {}),
   });
 }

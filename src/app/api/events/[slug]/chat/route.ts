@@ -48,7 +48,7 @@ export async function GET(
   if (!event.enableChat) {
     return jsonError("Анонімний чат вимкнений організатором для цієї події", 403);
   }
-  if (event.status !== "DRAWN") {
+  if (event.status !== "DRAWN" && event.status !== "COMPLETED") {
     return jsonError("Чат доступний лише після жеребкування", 400);
   }
 
@@ -96,6 +96,9 @@ export async function POST(
   if (!event) return jsonError("Подію не знайдено", 404);
   if (!event.enableChat) {
     return jsonError("Анонімний чат вимкнений організатором для цієї події", 403);
+  }
+  if (event.status === "COMPLETED") {
+    return jsonError("Подію завершено, надсилати нові повідомлення не можна", 400);
   }
   if (event.status !== "DRAWN") {
     return jsonError("Чат доступний лише після жеребкування", 400);
