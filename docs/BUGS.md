@@ -46,3 +46,9 @@
 - **Де:** Вхід за PIN (`src/app/api/events/[slug]/auth/route.ts`) та сторінка події (`src/app/event/[slug]/page.tsx`)
 - **Опис:** Якщо учасник зареєструвався або прив'язав профіль через Telegram (має `telegramUserId`, але `pinHash = null`), будь-хто зі звичайного браузера або після виходу на спільному пристрої міг обрати цього учасника, ввести довільний PIN-код і зайти в його профіль. Очікується, що Telegram-профілі без PIN захищені від входу чи створення PIN сторонніми особами.
 - **Виправлення:** У `POST /api/events/[slug]/auth` додано перевірку: якщо `!participant.pinHash && participant.telegramUserId`, сервер повертає `403`. На фронтенді (`src/app/event/[slug]/page.tsx`) для таких профілів замість форми створення PIN показується повідомлення про те, що вхід доступний лише через відповідний Telegram-акаунт.
+
+### BUG-007 — Модалка «Що нового» зміщується вгору й обрізається за верхнім краєм екрана
+- **Статус:** `Fixed`
+- **Де:** Навбар та модалка ченджлогу (`src/components/AppNavbar.tsx`, `src/components/WhatsNewButton.tsx`)
+- **Опис:** Модальне вікно «Що нового» рендерилося всередині `<header className="... backdrop-blur-md">`. У CSS властивість `backdrop-filter` створює новий containing block для дочірніх елементів із `position: fixed`, тому `fixed inset-0` центрувався відносно 56px-висоти навбара, а не viewport, через що верхня частина модалки виходила за межі екрана.
+- **Виправлення:** У `src/components/WhatsNewButton.tsx` рендер модалки винесено в `document.body` через `createPortal` із `react-dom`, додано `max-h-[85dvh] flex flex-col` зі скролом усередині списку оновлень та блокування фонового скролу `document.body` під час відкритої модалки.

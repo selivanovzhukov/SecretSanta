@@ -169,7 +169,8 @@ export async function sendTelegramMessage(options: {
 }
 
 export async function answerTelegramCallbackQuery(
-  callbackQueryId: string
+  callbackQueryId: string,
+  text?: string
 ): Promise<void> {
   const botToken = process.env.TELEGRAM_BOT_TOKEN?.trim();
   if (!botToken) return;
@@ -179,11 +180,57 @@ export async function answerTelegramCallbackQuery(
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ callback_query_id: callbackQueryId }),
+        body: JSON.stringify({
+          callback_query_id: callbackQueryId,
+          ...(text ? { text } : {}),
+        }),
       }
     );
   } catch {
     // Ignore non-critical callback ack errors
+  }
+}
+
+export async function editTelegramMessageText(options: {
+  chatId: string | number;
+  messageId: number;
+  text: string;
+  inlineKeyboard?: InlineKeyboardButton[][];
+}): Promise<{ ok: boolean; error?: string }> {
+  const botToken = process.env.TELEGRAM_BOT_TOKEN?.trim();
+  if (!botToken) {
+    return { ok: false, error: "TELEGRAM_BOT_TOKEN is not configured" };
+  }
+
+  try {
+    const res = await fetch(
+      `https://api.telegram.org/bot${botToken}/editMessageText`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          chat_id: options.chatId,
+          message_id: options.messageId,
+          text: options.text,
+          parse_mode: "HTML",
+          link_preview_options: { is_disabled: true },
+          ...(options.inlineKeyboard
+            ? { reply_markup: { inline_keyboard: options.inlineKeyboard } }
+            : {}),
+        }),
+      }
+    );
+
+    const data = (await res.json()) as { ok?: boolean; description?: string };
+    if (!res.ok || !data.ok) {
+      return { ok: false, error: data.description || `HTTP ${res.status}` };
+    }
+    return { ok: true };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : "Network error",
+    };
   }
 }
 
@@ -250,4 +297,73 @@ export function buildEventCreatedTelegramPayload(params: {
   inlineKeyboard.push(secondRow);
 
   return { text: lines.join("\n"), inlineKeyboard };
+}
+
+export const NOTIFICATION_COOLDOWN_MS = 5 * 60 * 1000;
+
+export function isWithinNotificationCooldown(
+  lastNotifiedAt: number | null | undefined,
+  nowMs: number = Date.now(),
+  cooldownMs: number = NOTIFICATION_COOLDOWN_MS
+): boolean {
+  return (
+    typeof lastNotifiedAt === "number" &&
+    Number.isFinite(lastNotifiedAt) &&
+    nowMs - lastNotifiedAt < cooldownMs
+  );
+}
+
+export function buildChatNotificationTelegramPayload(params: {
+  eventTitle: string;
+  slug: string;
+  senderRole: "santa" | "recipient";
+  baseUrl: string;
+}): { text: string; inlineKeyboard?: InlineKeyboardButton[][] } {
+  const isFromSanta = params.senderRole === "santa";
+  const heading = isFromSanta
+    ? "💬 <b>Нове повідомлення від вашого Таємного Санти</b>"
+    : "💬 <b>Нове повідомлення від вашого отримувача</b>";
+
+  const lines = [
+    heading,
+    "",
+    `🎄 Подія: <b>${escapeTelegramHtml(params.eventTitle)}</b>`,
+    "",
+    "<i>Відкрийте подію, щоб прочитати та відповісти анонімно.</i>",
+  ];
+
+  const isHttps = params.baseUrl.startsWith("https://");
+  const targetThread = isFromSanta ? "as_recipient" : "as_santa";
+  const targetUrl = `${params.baseUrl}/event/${params.slug}?chat=${targetThread}#chat`;
+
+  return {
+    text: lines.join("\n"),
+    inlineKeyboard: isHttps
+      ? [[{ text: "💬 Відкрити чат", web_app: { url: targetUrl } }]]
+      : undefined,
+  };
+}
+
+export function buildWishlistUpdatedTelegramPayload(params: {
+  eventTitle: string;
+  slug: string;
+  baseUrl: string;
+}): { text: string; inlineKeyboard?: InlineKeyboardButton[][] } {
+  const lines = [
+    "🎁 <b>Ваш отримувач оновив вішліст</b>",
+    "",
+    `🎄 Подія: <b>${escapeTelegramHtml(params.eventTitle)}</b>`,
+    "",
+    "<i>Відкрийте подію, щоб переглянути оновлені побажання.</i>",
+  ];
+
+  const isHttps = params.baseUrl.startsWith("https://");
+  const targetUrl = `${params.baseUrl}/event/${params.slug}?focus=wishlist#recipient-wishlist`;
+
+  return {
+    text: lines.join("\n"),
+    inlineKeyboard: isHttps
+      ? [[{ text: "🎁 Переглянути вішліст", web_app: { url: targetUrl } }]]
+      : undefined,
+  };
 }

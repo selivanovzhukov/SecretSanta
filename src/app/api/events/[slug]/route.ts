@@ -1,7 +1,12 @@
 import { NextResponse } from "next/server";
 import { asc, eq } from "drizzle-orm";
 import { db } from "@/db";
-import { assignments, exclusions, participants } from "@/db/schema";
+import {
+  assignments,
+  eventWishlistItems,
+  exclusions,
+  participants,
+} from "@/db/schema";
 import { getEventBySlug, jsonError } from "@/lib/api-helpers";
 import { verifyAdminToken } from "@/lib/auth";
 
@@ -27,12 +32,21 @@ export async function GET(
     .where(eq(participants.eventId, event.id))
     .orderBy(asc(participants.createdAt));
 
+  const wishlistLinks = await db
+    .select({ participantId: eventWishlistItems.participantId })
+    .from(eventWishlistItems)
+    .where(eq(eventWishlistItems.eventId, event.id));
+  const participantsWithItems = new Set(
+    wishlistLinks.map((l) => l.participantId)
+  );
+
   const publicParticipants = rows.map((p) => ({
     id: p.id,
     name: p.name,
     hasPin: Boolean(p.pinHash),
     hasTelegram: Boolean(p.telegramUserId),
-    hasWishlist: p.wishlist.trim().length > 0,
+    hasWishlist:
+      p.wishlist.trim().length > 0 || participantsWithItems.has(p.id),
   }));
 
   const adminToken = request.headers.get("x-admin-token");

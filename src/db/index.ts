@@ -87,7 +87,10 @@ export async function ensureDbInitialized(): Promise<void> {
         id TEXT PRIMARY KEY,
         event_id TEXT NOT NULL REFERENCES events(id) ON DELETE CASCADE,
         santa_id TEXT NOT NULL REFERENCES participants(id) ON DELETE CASCADE,
-        recipient_id TEXT NOT NULL REFERENCES participants(id) ON DELETE CASCADE
+        recipient_id TEXT NOT NULL REFERENCES participants(id) ON DELETE CASCADE,
+        last_santa_chat_notified_at INTEGER,
+        last_recipient_chat_notified_at INTEGER,
+        last_wishlist_notified_at INTEGER
       );
       CREATE UNIQUE INDEX IF NOT EXISTS assignments_event_santa_idx
         ON assignments(event_id, santa_id);
@@ -101,6 +104,56 @@ export async function ensureDbInitialized(): Promise<void> {
         sender_role TEXT NOT NULL,
         content TEXT NOT NULL,
         created_at INTEGER NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS wishlist_items (
+        id TEXT PRIMARY KEY,
+        telegram_user_id TEXT,
+        participant_id TEXT REFERENCES participants(id) ON DELETE CASCADE,
+        url TEXT,
+        title TEXT NOT NULL,
+        image_url TEXT,
+        price_amount REAL,
+        price_currency TEXT,
+        price_text TEXT,
+        comment TEXT NOT NULL DEFAULT '',
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS wishlist_items_tg_user_idx
+        ON wishlist_items(telegram_user_id);
+      CREATE INDEX IF NOT EXISTS wishlist_items_participant_idx
+        ON wishlist_items(participant_id);
+
+      CREATE TABLE IF NOT EXISTS event_wishlist_items (
+        id TEXT PRIMARY KEY,
+        event_id TEXT NOT NULL REFERENCES events(id) ON DELETE CASCADE,
+        participant_id TEXT NOT NULL REFERENCES participants(id) ON DELETE CASCADE,
+        item_id TEXT NOT NULL REFERENCES wishlist_items(id) ON DELETE CASCADE,
+        created_at INTEGER NOT NULL
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS event_wishlist_participant_item_idx
+        ON event_wishlist_items(participant_id, item_id);
+      CREATE INDEX IF NOT EXISTS event_wishlist_event_idx
+        ON event_wishlist_items(event_id);
+
+      CREATE TABLE IF NOT EXISTS bot_users (
+        telegram_user_id TEXT PRIMARY KEY,
+        updates_opt_in INTEGER NOT NULL DEFAULT 1,
+        created_at INTEGER NOT NULL,
+        last_seen_at INTEGER NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS announcements (
+        id TEXT PRIMARY KEY,
+        release_id TEXT,
+        text TEXT NOT NULL,
+        created_by_telegram_user_id TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'DRAFT',
+        sent_count INTEGER NOT NULL DEFAULT 0,
+        failed_count INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL,
+        sent_at INTEGER
       );
     `);
 
@@ -130,6 +183,26 @@ export async function ensureDbInitialized(): Promise<void> {
     if (!colNames.has("show_report_to_participants")) {
       await client.execute(
         `ALTER TABLE events ADD COLUMN show_report_to_participants INTEGER NOT NULL DEFAULT 0;`
+      );
+    }
+
+    const assignmentCols = await client.execute(`PRAGMA table_info(assignments);`);
+    const assignmentColNames = new Set(
+      assignmentCols.rows.map((r) => String(r.name))
+    );
+    if (!assignmentColNames.has("last_santa_chat_notified_at")) {
+      await client.execute(
+        `ALTER TABLE assignments ADD COLUMN last_santa_chat_notified_at INTEGER;`
+      );
+    }
+    if (!assignmentColNames.has("last_recipient_chat_notified_at")) {
+      await client.execute(
+        `ALTER TABLE assignments ADD COLUMN last_recipient_chat_notified_at INTEGER;`
+      );
+    }
+    if (!assignmentColNames.has("last_wishlist_notified_at")) {
+      await client.execute(
+        `ALTER TABLE assignments ADD COLUMN last_wishlist_notified_at INTEGER;`
       );
     }
 

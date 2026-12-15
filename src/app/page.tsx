@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Calendar, Gift, Settings, Sparkles } from "lucide-react";
+import { GeneralWishlistSection } from "@/components/GeneralWishlistSection";
 import { getDictionary } from "@/lib/i18n";
 import {
   type CreatedEventItem,
@@ -52,11 +53,15 @@ export default function HomePage() {
       setParticipatingEvents(data.participatingEvents);
     });
 
-    if (window.location.hash === "#create-event") {
+    if (
+      window.location.hash === "#create-event" ||
+      window.location.hash === "#wishlist"
+    ) {
+      const targetId = window.location.hash.slice(1);
       setTimeout(() => {
-        const el = document.getElementById("create-event");
+        const el = document.getElementById(targetId);
         el?.scrollIntoView({ behavior: "smooth", block: "start" });
-      }, 100);
+      }, 150);
     }
   }, []);
 
@@ -242,6 +247,8 @@ export default function HomePage() {
           )}
         </section>
       )}
+
+      {tgInitData && <GeneralWishlistSection tgInitData={tgInitData} />}
 
       <section
         id="create-event"

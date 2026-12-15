@@ -11,6 +11,7 @@ import {
   Settings,
 } from "lucide-react";
 import { getDictionary } from "@/lib/i18n";
+import { WhatsNewButton } from "@/components/WhatsNewButton";
 import {
   type CreatedEventItem,
   type ParticipatingEventItem,
@@ -118,6 +119,8 @@ export function AppNavbar() {
         </Link>
 
         <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+          <WhatsNewButton />
+
           {/* My Events dropdown */}
           <div className="relative" ref={menuRef}>
             <button

@@ -17,17 +17,25 @@ interface ChatMessage {
 export function AnonymousChat({
   slug,
   readOnly = false,
+  initialThread,
 }: {
   slug: string;
   readOnly?: boolean;
+  initialThread?: ChatThread;
 }) {
   const t = getDictionary("uk");
-  const [thread, setThread] = useState<ChatThread>("as_santa");
+  const [thread, setThread] = useState<ChatThread>(initialThread ?? "as_santa");
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [loading, setLoading] = useState(false);
   const [content, setContent] = useState("");
   const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
+
+  useEffect(() => {
+    if (initialThread) {
+      setThread(initialThread);
+    }
+  }, [initialThread]);
 
   const loadMessages = useCallback(async () => {
     setLoading(true);
@@ -79,7 +87,10 @@ export function AnonymousChat({
   }
 
   return (
-    <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
+    <section
+      id="chat"
+      className="scroll-mt-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs"
+    >
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <MessageCircle className="h-5 w-5 text-rose-600" />

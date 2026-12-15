@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import {
@@ -21,6 +21,11 @@ import {
   Wallet,
 } from "lucide-react";
 import { AnonymousChat } from "@/components/AnonymousChat";
+import { EventWishlistManager } from "@/components/EventWishlistManager";
+import {
+  WishlistItemCard,
+  type WishlistItemClient,
+} from "@/components/WishlistItemCard";
 import { getDictionary } from "@/lib/i18n";
 import { getLocalCreatedEvent, loadMyEvents } from "@/lib/my-events";
 import { detectPlatform } from "@/lib/platform";
@@ -56,8 +61,19 @@ interface PublicParticipant {
 }
 
 interface MeResponse {
-  me: { id: string; name: string; wishlist: string };
-  recipient: { id: string; name: string; wishlist: string } | null;
+  me: {
+    id: string;
+    name: string;
+    wishlist: string;
+    hasTelegram?: boolean;
+    wishlistItems?: WishlistItemClient[];
+  };
+  recipient: {
+    id: string;
+    name: string;
+    wishlist: string;
+    wishlistItems?: WishlistItemClient[];
+  } | null;
   authMethod?: "pin" | "telegram";
 }
 
@@ -145,6 +161,43 @@ export default function EventPage() {
   const [wishlist, setWishlist] = useState("");
   const [savingWishlist, setSavingWishlist] = useState(false);
   const [savedNotice, setSavedNotice] = useState(false);
+  const [deepLinkChat, setDeepLinkChat] = useState<
+    "as_santa" | "as_recipient" | undefined
+  >(undefined);
+  const [deepLinkFocus, setDeepLinkFocus] = useState<"wishlist" | null>(null);
+  const deepLinkScrolledRef = useRef(false);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const sp = new URLSearchParams(window.location.search);
+    const chatParam = sp.get("chat");
+    if (chatParam === "as_santa" || chatParam === "as_recipient") {
+      setDeepLinkChat(chatParam);
+    }
+    if (sp.get("focus") === "wishlist") {
+      setDeepLinkFocus("wishlist");
+    }
+  }, []);
+
+  useEffect(() => {
+    if (deepLinkScrolledRef.current || !meData || !event) return;
+    const targetId =
+      deepLinkChat &&
+      event.enableChat &&
+      (event.status === "DRAWN" || event.status === "COMPLETED")
+        ? "chat"
+        : deepLinkFocus === "wishlist" && meData.recipient
+        ? "recipient-wishlist"
+        : null;
+    if (!targetId) return;
+
+    deepLinkScrolledRef.current = true;
+    requestAnimationFrame(() => {
+      document
+        .getElementById(targetId)
+        ?.scrollIntoView({ behavior: "smooth", block: "start" });
+    });
+  }, [deepLinkChat, deepLinkFocus, meData, event]);
 
   // Telegram Mini App state
   const [tgInitData, setTgInitData] = useState<string | null>(null);
@@ -625,7 +678,10 @@ export default function EventPage() {
             </div>
           ) : (
             meData.recipient && (
-              <section className="rounded-3xl border border-rose-200 bg-gradient-to-br from-rose-600 to-rose-700 p-6 text-white shadow-md">
+              <section
+                id="recipient-wishlist"
+                className="scroll-mt-4 rounded-3xl border border-rose-200 bg-gradient-to-br from-rose-600 to-rose-700 p-6 text-white shadow-md"
+              >
                 <div className="flex items-center justify-between gap-3">
                   <div className="flex items-center gap-2 text-rose-100">
                     <Sparkles className="h-5 w-5" />
@@ -665,17 +721,32 @@ export default function EventPage() {
                 </div>
 
                 {revealed && event.enableWishlist && (
-                  <div className="mt-5 rounded-2xl bg-white/10 p-4 backdrop-blur-xs">
+                  <div className="mt-5 rounded-2xl bg-white/10 p-4 backdrop-blur-xs space-y-3">
                     <h3 className="text-xs font-bold uppercase tracking-wider text-rose-100">
                       {t.event.recipientWishlistTitle}
                     </h3>
-                    <p className="mt-1.5 text-sm whitespace-pre-wrap text-white">
-                      {meData.recipient.wishlist.trim()
-                        ? meData.recipient.wishlist
-                        : event.enableChat
-                        ? t.event.recipientWishlistEmpty
-                        : t.event.recipientWishlistEmptyNoChat}
-                    </p>
+                    {(meData.recipient.wishlistItems?.length ?? 0) > 0 && (
+                      <div className="space-y-2">
+                        {meData.recipient.wishlistItems!.map((item) => (
+                          <WishlistItemCard
+                            key={item.id}
+                            item={item}
+                            variant="recipient"
+                          />
+                        ))}
+                      </div>
+                    )}
+                    {meData.recipient.wishlist.trim() ? (
+                      <p className="text-sm whitespace-pre-wrap text-white">
+                        {meData.recipient.wishlist}
+                      </p>
+                    ) : (meData.recipient.wishlistItems?.length ?? 0) === 0 ? (
+                      <p className="text-sm text-white/90">
+                        {event.enableChat
+                          ? t.event.recipientWishlistEmpty
+                          : t.event.recipientWishlistEmptyNoChat}
+                      </p>
+                    ) : null}
                   </div>
                 )}
               </section>
@@ -684,36 +755,64 @@ export default function EventPage() {
 
           {/* My Wishlist */}
           {event.enableWishlist && (
-            <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
+            <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs space-y-4">
               <div className="flex items-center gap-2">
                 <Heart className="h-5 w-5 text-rose-600" />
                 <h2 className="text-lg font-bold text-slate-900">
                   {t.event.myWishlistTitle}
                 </h2>
               </div>
-              <form onSubmit={handleSaveWishlist} className="mt-3 space-y-3">
+
+              <EventWishlistManager
+                slug={slug}
+                eventBudget={event.budget}
+                readOnly={event.status === "COMPLETED"}
+                hasTelegram={Boolean(meData.me.hasTelegram)}
+                items={meData.me.wishlistItems ?? []}
+                onItemsChange={(nextItems) => {
+                  setMeData((prev) =>
+                    prev
+                      ? {
+                          ...prev,
+                          me: { ...prev.me, wishlistItems: nextItems },
+                        }
+                      : prev
+                  );
+                }}
+              />
+
+              <form
+                onSubmit={handleSaveWishlist}
+                className="border-t border-slate-100 pt-4 space-y-3"
+              >
+                <label className="block text-xs font-semibold uppercase tracking-wide text-slate-500">
+                  Загальні побажання та підказки для Санти
+                </label>
                 <textarea
-                  rows={4}
+                  rows={3}
                   maxLength={2000}
                   value={wishlist}
                   onChange={(e) => setWishlist(e.target.value)}
+                  disabled={event.status === "COMPLETED"}
                   placeholder={t.event.myWishlistPlaceholder}
-                  className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm focus:border-rose-500 focus:outline-none"
+                  className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm focus:border-rose-500 focus:outline-none disabled:bg-slate-50"
                 />
-                <div className="flex items-center gap-3">
-                  <button
-                    type="submit"
-                    disabled={savingWishlist}
-                    className="rounded-xl bg-slate-900 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-800 disabled:opacity-50 cursor-pointer"
-                  >
-                    {t.event.saveWishlist}
-                  </button>
-                  {savedNotice && (
-                    <span className="text-sm font-semibold text-emerald-600">
-                      {t.event.savedWishlist}
-                    </span>
-                  )}
-                </div>
+                {event.status !== "COMPLETED" && (
+                  <div className="flex items-center gap-3">
+                    <button
+                      type="submit"
+                      disabled={savingWishlist}
+                      className="rounded-xl bg-slate-900 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-800 disabled:opacity-50 cursor-pointer"
+                    >
+                      {t.event.saveWishlist}
+                    </button>
+                    {savedNotice && (
+                      <span className="text-sm font-semibold text-emerald-600">
+                        {t.event.savedWishlist}
+                      </span>
+                    )}
+                  </div>
+                )}
               </form>
             </section>
           )}
@@ -724,6 +823,7 @@ export default function EventPage() {
               <AnonymousChat
                 slug={slug}
                 readOnly={event.status === "COMPLETED"}
+                initialThread={deepLinkChat}
               />
             )}
         </>
